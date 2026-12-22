@@ -18,6 +18,22 @@ Nearly 78% of the sample was positive. A classifier that always predicted positi
 
 These are selected rows from the [evaluation notebook](Model_Building%20and%20Evaluation.ipynb). The linear SVM correctly classified **9,919 of 12,000** test reviews. Its recall on neutral reviews was 33%, compared with 13% for the most accurate random forest. Mixed feedback remains the hardest case.
 
+## Transformer comparison
+
+[The comparison script](compare_transformer.py) trains a compact Transformer encoder from scratch alongside the notebook’s linear SVM. Both use the same stratified rows, seed and labels. Each builds its vocabulary from training data alone. The Transformer uses word and position embeddings, three attention heads and masked average pooling over up to 96 tokens. Longer reviews may lose useful context.
+
+After generating `cleaned_reviews.csv` as described below, use a separate Python 3.12 environment for the experiment.
+
+```bash
+python3 -m venv .experiment
+source .experiment/bin/activate
+python -m pip install -r requirements-transformer.txt
+python -m unittest test_transformer -v
+python compare_transformer.py --limit 60000 --epochs 4
+```
+
+Compare macro F1 and recall for each class in the JSON output. The [offline tests](test_transformer.py) train both models on synthetic examples to verify the code path. A full Transformer score on the Amazon data is still pending. The results above come from the original notebook, and the app continues to use the saved SVM.
+
 ## Try the app
 
 The [trained model and vectorizer](best_model.joblib) are included. Use Python 3.11 or 3.12.
