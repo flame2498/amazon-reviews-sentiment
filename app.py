@@ -104,6 +104,7 @@ def setup_nltk_and_lemmatizer():
         from nltk.stem import WordNetLemmatizer
         sw = (set(stopwords.words("english")) - {"not", "no", "nor"}) | {"br"}
         lem = WordNetLemmatizer()
+        lem.lemmatize("reviews")  # Check that WordNet is available before using the full pipeline.
         return sw, lem
     except Exception:
         # Fallback basic English stopwords if NLTK is unavailable
@@ -182,6 +183,10 @@ def load_trained_model():
     return None, "Model file 'best_model.joblib' not found in search paths."
 
 model_bundle, model_status = load_trained_model()
+if model_bundle is None:
+    st.warning("Using the keyword fallback because the trained model could not load. " + model_status)
+if _LEM is None:
+    st.caption("Using basic text cleaning because the NLTK language resources are unavailable.")
 
 
 # -----------------------------------------------------------------------------
@@ -193,7 +198,7 @@ def predict_sentiment_and_rating(review_text: str):
       sentiment: 'Positive', 'Neutral', or 'Negative'
       rating_stars: int (1 to 5)
       rating_score: float (1.0 to 5.0 continuous estimation)
-      probs: dict of probabilities {class: float}
+      probs: dict of relative scores {class: float}
       clean_text: preprocessed text
     """
     clean_text = preprocess_text(review_text)
@@ -206,7 +211,7 @@ def predict_sentiment_and_rating(review_text: str):
         vec = vectorizer.transform([clean_text])
         pred_label = model.predict(vec)[0]
 
-        # Calculate calibrated probabilities from decision_function
+        # Normalize SVM margins for display. These are not calibrated probabilities.
         if hasattr(model, "decision_function"):
             df_vals = model.decision_function(vec)[0]
             if len(df_vals) == len(labels):
@@ -228,8 +233,8 @@ def predict_sentiment_and_rating(review_text: str):
         else:
             probs = {lbl: (1.0 if lbl == pred_label else 0.0) for lbl in labels}
 
-        # Calculate estimated star rating based on class probabilities
-        # Negative -> 1-2 stars (mean 1.5), Neutral -> 3 stars, Positive -> 4-5 stars (mean 4.5)
+        # Estimate a rating from the relative class scores
+        # Negative -> 1-2 stars (mean 1.5), Neutral -> 3 stars, Positive -> 4-5 stars (weight 4.8)
         p_neg = probs.get("Negative", 0.0)
         p_neu = probs.get("Neutral", 0.0)
         p_pos = probs.get("Positive", 0.0)
@@ -287,11 +292,11 @@ with st.sidebar:
     st.info(
         "**Dataset**: Amazon Fine Food Reviews\n\n"
         "• **Total Reviews**: 568,454 (Oct 1999 – Oct 2012)\n\n"
-        "• **Cleaned Dataset**: ~390k unique records\n\n"
+        "• **Cleaned Dataset**: 393,883 cleaned reviews\n\n"
         "• **Target**: Multi-class Sentiment (`Negative`, `Neutral`, `Positive`)"
     )
 
-    st.markdown("### ⚙️ Champion Model")
+    st.markdown("### ⚙️ Benchmark winner")
     st.success(
         "**Linear SVM + TF-IDF Vectorizer**\n\n"
         "• **Vocabulary**: 5,000 Unigram & Bigram Features\n\n"
@@ -316,7 +321,6 @@ with col_presets:
     st.markdown("**💡 Try Sample Reviews:**")
     b_col1, b_col2, b_col3, b_col4 = st.columns(4)
 
-default_text = ""
 if b_col1.button("🌟 5★ Ecstatic"):
     st.session_state["review_input"] = "Absolutely love this coffee! Rich, aromatic, fresh beans and delicious taste. Will definitely buy again."
 if b_col2.button("😐 3★ Mixed"):
@@ -329,7 +333,7 @@ if b_col4.button("🧹 Clear"):
 # Main Input Section
 user_review = st.text_area(
     "Enter Customer Review:",
-    value=st.session_state.get("review_input", ""),
+    key="review_input",
     height=140,
     placeholder="Type or paste an Amazon product review here... (e.g., 'The chocolate was rich and arrived perfectly packed!')"
 )
@@ -347,6 +351,8 @@ with col_stats:
 if predict_clicked:
     if not user_review.strip():
         st.warning("⚠️ Please enter a review text first to analyze.")
+    elif not preprocess_text(user_review):
+        st.warning("Please include review words. No usable text remained after cleaning.")
     else:
         with st.spinner("Analyzing review text..."):
             sentiment, stars, continuous_score, probs, clean_text = predict_sentiment_and_rating(user_review)
@@ -369,14 +375,15 @@ if predict_clicked:
                 st.error("The customer expressed dissatisfaction, complaints, or negative feedback.")
 
             st.markdown("<br>", unsafe_allow_html=True)
-            st.markdown("#### 2. Predicted Rating")
+            st.markdown("#### 2. Estimated rating")
             star_icons = "⭐" * stars + "☆" * (5 - stars)
             st.markdown(f'<div class="star-display">{star_icons} ({stars} / 5 Stars)</div>', unsafe_allow_html=True)
             st.markdown(f"**Estimated Numerical Score**: `{continuous_score:.2f} / 5.00`")
             st.progress(float(continuous_score) / 5.0)
 
         with col_right:
-            st.markdown("#### 3. Class Confidence Distribution")
+            st.markdown("#### 3. Relative class scores")
+            st.caption("These scores show relative support for each label. They are uncalibrated.")
             m1, m2, m3 = st.columns(3)
             with m1:
                 st.markdown(
